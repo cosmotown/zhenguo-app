@@ -58,6 +58,7 @@ type hongguoAppClient struct {
 	searchSeasons     map[string]*hongguoSearchSeasonCursor
 	suggestions       map[string]hongguoSuggestionEntry
 	suggestPending    map[string]*hongguoSuggestionCall
+	sdk               hongguoSDKState
 }
 
 func (downloader *Downloader) hongguoClient() *hongguoAppClient {

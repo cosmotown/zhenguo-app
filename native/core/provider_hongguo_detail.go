@@ -47,10 +47,19 @@ func (downloader *Downloader) hongguoAppDetail(ctx context.Context, seriesID str
 	pending := &hongguoDetailCall{done: make(chan struct{})}
 	client.pending[seriesID] = pending
 	client.mu.Unlock()
-	result, err := downloader.hongguoAppRequest(ctx, http.MethodPost, "/novel/player/video_detail/v1/", nil, map[string]any{"series_id": seriesID})
-	var entry hongguoDetailEntry
-	if err == nil {
-		entry, err = parseHongguoAppDetail(result, seriesID)
+	entry, err := downloader.fetchHongguoSDKDetail(ctx, seriesID)
+	if ctx.Err() != nil {
+		entry, err = hongguoDetailEntry{}, ctx.Err()
+	} else if err != nil {
+		result, legacyErr := downloader.hongguoAppRequest(ctx, http.MethodPost, "/novel/player/video_detail/v1/", nil, map[string]any{"series_id": seriesID})
+		if legacyErr == nil {
+			entry, legacyErr = parseHongguoAppDetail(result, seriesID)
+		}
+		if legacyErr != nil {
+			err = fmt.Errorf("新版批量详情失败: %v；旧版详情失败: %w", publicError(err), legacyErr)
+		} else {
+			err = nil
+		}
 	}
 	client.mu.Lock()
 	if err == nil {

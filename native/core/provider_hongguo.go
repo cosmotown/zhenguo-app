@@ -166,16 +166,24 @@ func (d *Downloader) fetchHongguoWebChapters(ctx context.Context, sourceID strin
 	title := firstNonEmpty(mapString(detail, "series_name", "series_title", "name"), sourceID)
 	vids := anyList(detail["vid_list"])
 	chapters := make([]Chapter, 0, len(vids))
+	seen := make(map[string]bool, len(vids))
 	for i, v := range vids {
 		vid := strings.TrimSpace(fmt.Sprint(v))
-		if vid == "" || vid == "<nil>" {
-			continue
+		if !hongguoNumericID.MatchString(vid) {
+			return title, nil, errors.New("红果网页详情返回了不支持的分集 ID")
 		}
+		if seen[vid] {
+			return title, nil, errors.New("红果网页详情返回了重复分集")
+		}
+		seen[vid] = true
 		idx := i + 1
 		chapters = append(chapters, Chapter{ID: providerChapterID(sourceHongguo, sourceID, vid), Source: sourceHongguo, Title: fmt.Sprintf("第%d集", idx), VideoURL: "hongguo-cenc://" + vid, CurrentEpisode: rawEpisode(idx)})
 	}
 	if len(chapters) == 0 {
 		return title, nil, errors.New("红果详情没有返回剧集 ID")
+	}
+	if total, _ := strconv.Atoi(mapString(detail, "episode_cnt")); total > len(chapters) {
+		return title, nil, errors.New("红果网页详情未返回完整分集")
 	}
 	return title, chapters, nil
 }
@@ -200,8 +208,31 @@ func (d *Downloader) resolveHongguoMedia(ctx context.Context, task Task) (provid
 		return providerMedia{}, fmt.Errorf("红果章节缺少剧 ID，请刷新剧库后重新加入队列")
 	}
 	videoID := strings.TrimPrefix(task.Chapter.VideoURL, "hongguo-cenc://")
-	if !hongguoNumericID.MatchString(videoID) || !hongguoNumericID.MatchString(seriesID) {
-		return providerMedia{}, fmt.Errorf("红果章节 ID 无效，请重新获取章节")
+	if !hongguoNumericID.MatchString(seriesID) {
+		return providerMedia{}, fmt.Errorf("红果剧集 ID 无效，请重新获取剧集")
+	}
+	if !hongguoNumericID.MatchString(videoID) {
+		episodeNumber := chapterEpisodeNumber(task.Chapter, task.Index)
+		if episodeNumber < 1 {
+			return providerMedia{}, errors.New("红果旧章节 ID 已失效，且无法识别原分集序号")
+		}
+		_, refreshed, refreshErr := d.fetchHongguoChapters(ctx, seriesID)
+		if refreshErr != nil {
+			return providerMedia{}, fmt.Errorf("红果旧章节 ID 已失效，重新读取分集失败: %w", refreshErr)
+		}
+		for _, chapter := range refreshed {
+			if chapterEpisodeNumber(chapter, 0) != episodeNumber {
+				continue
+			}
+			candidate := strings.TrimPrefix(chapter.VideoURL, "hongguo-cenc://")
+			if hongguoNumericID.MatchString(candidate) {
+				videoID = candidate
+				break
+			}
+		}
+		if !hongguoNumericID.MatchString(videoID) {
+			return providerMedia{}, fmt.Errorf("红果第%d集没有可用的新版分集 ID，请刷新剧集后重试", episodeNumber)
+		}
 	}
 	media, err := d.resolveHongguoAppMedia(ctx, videoID)
 	if err != nil {
