@@ -1,11 +1,11 @@
+github.com/Sxuan-Coder/openhongguo v0.3.1-0.20261125160246-df01210aed72 h1:K0/w5k++e2Ng13ePv0KaI/opEWEBjde5QKRFERwT6z0=
+github.com/Sxuan-Coder/openhongguo v0.3.1-0.20261125160246-df01210aed72/go.mod h1:nAautkNEOVC2f+F67eexbxvLWZcquy7rW5RkOCauA3s=
 github.com/andybalholm/brotli v1.2.0 h1:ukwgCxwYrmACq68yiUqwIWnGY0cTPox/M94sVwToPjQ=
 github.com/andybalholm/brotli v1.2.0/go.mod h1:rzTDkvFWvIrjDXZHkuS16NPggd91W3kUSvPlQ1pLaKY=
 github.com/bdandy/go-errors v1.2.2 h1:WdFv/oukjTJCLa79UfkGmwX7ZxONAihKu4V0mLIs11Q=
 github.com/bdandy/go-errors v1.2.2/go.mod h1:NkYHl4Fey9oRRdbB1CoC6e84tuqQHiqrOcZpqFEkBxM=
 github.com/bdandy/go-socks4 v1.2.3 h1:Q6Y2heY1GRjCtHbmlKfnwrKVU/k81LS8mRGLRlmDlic=
 github.com/bdandy/go-socks4 v1.2.3/go.mod h1:98kiVFgpdogR8aIGLWLvjDVZ8XcKPsSI/ypGrO+bqHI=
-github.com/beilunyang/openhongguo v0.4.1 h1:Pyk2SvKSu45+RdyuUPTRMhbEbRxyssXR8DlN4zJiRxI=
-github.com/beilunyang/openhongguo v0.4.1/go.mod h1:nAautkNEOVC2f+F67eexbxvLWZcquy7rW5RkOCauA3s=
 github.com/bluenviron/mediacommon/v2 v2.4.3 h1:GFXKaMFgnQqbKv+uaAEfmgBZXBBRTtwabVepDowVDtM=
 github.com/bluenviron/mediacommon/v2 v2.4.3/go.mod h1:zy1fODPuS/kBd93ftgJS1Jhvjq7LFWfAo32KP7By9AE=
 github.com/bogdanfinn/fhttp v0.6.9 h1:F9MsWR1K6JMRlXN4Q/MfjYmptr29nCdycQo+OPBG5U0=

@@ -189,7 +189,7 @@ func (stream *nativeStreamServer) nativeOpen(media providerMedia) (string, strin
 	stream.sessions[token] = session
 	stream.mu.Unlock()
 	entry := nativeStreamAsset{address: media.URL, contentType: "video/mp4"}
-	if providerMediaHLSURL(media.URL) {
+	if media.isHLS() {
 		entry.contentType = "application/vnd.apple.mpegurl"
 	}
 	entry.fallbacks = nativeMediaURLFallbacks(media.URL)

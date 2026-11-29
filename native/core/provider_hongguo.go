@@ -242,9 +242,8 @@ func (d *Downloader) resolveHongguoMedia(ctx context.Context, task Task) (provid
 }
 
 func (d *Downloader) prepareHongguoMedia(ctx context.Context, media providerMedia) (providerMedia, error) {
-	address, err := url.Parse(media.URL)
-	if err != nil || !strings.HasSuffix(strings.ToLower(address.Path), ".m3u8") {
-		return media, err
+	if !media.isHLS() {
+		return media, nil
 	}
 	return d.fetchMediaPlaylistForMedia(ctx, media)
 }

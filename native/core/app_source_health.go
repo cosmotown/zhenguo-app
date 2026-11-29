@@ -97,6 +97,13 @@ func (engine *nativeEngine) checkSource(ctx context.Context, source string, sele
 			if errors.As(err, &backoff) {
 				step.HTTPStatus, step.Host = backoff.status, backoff.host
 			}
+			var hongguo *hongguoPlaybackFailure
+			if errors.As(err, &hongguo) {
+				step.HTTPStatus = hongguo.status
+				if hongguo.host != "" && hongguo.host != step.Host {
+					step.Host, step.CFRay = hongguo.host, ""
+				}
+			}
 			step.Code = diagnosticFailureCode(err, step.HTTPStatus)
 		}
 		report.Steps = append(report.Steps, step)

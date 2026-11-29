@@ -8,6 +8,46 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('红果取流失败在文字及二维码中保留 Go 错误码', () {
+    final report = DiagnosticReport(
+      version: 'test',
+      source: 'hongguo',
+      sourceName: '红果',
+      fingerprint: '0123456789abcdef',
+      events: const [],
+      status: SourceStatus.fromJson({
+        'health': {
+          'state': 'failed',
+          'steps': [
+            {
+              'name': '播放地址与播放列表',
+              'state': 'failed',
+              'message': '红果高清接口返回空响应 [V5] HTTP 200',
+              'httpStatus': 200,
+              'code': 'PLAYBACK_EMPTY',
+            },
+          ],
+        },
+      }),
+    );
+    expect(report.text, contains('播放接口返回空正文 (PLAYBACK_EMPTY)'));
+    expect(report.text, isNot(contains('操作失败 (SOURCE)')));
+    final recent = jsonDecode(report.qrText)['recent'] as List;
+    expect(recent.single['code'], 'PLAYBACK_EMPTY');
+    expect(
+      DiagnosticIssue.classify('', code: 'PLAYBACK_AUTH', status: 401).code,
+      'PLAYBACK_AUTH',
+    );
+    expect(
+      DiagnosticIssue.classify(
+        '',
+        code: 'PLAYBACK_ACCESS_DENIED',
+        status: 403,
+      ).code,
+      'PLAYBACK_ACCESS_DENIED',
+    );
+  });
+
   test('目录报告提供分类位置与结束状态，二维码不携带会话标识', () {
     final status = SourceStatus.fromJson({
       'source': 'hongguo',

@@ -53,6 +53,27 @@ class DiagnosticIssue {
     String code = '',
     int status = 0,
   }) {
+    final playback = switch (code) {
+      'PLAYBACK_EMPTY' => ('播放接口返回空正文', '目录与分集可以正常读取，但本次未取得播放地址。请保留接口路径与状态。'),
+      'PLAYBACK_MODEL_MISSING' => ('未取得本集播放模型', '请保留失败分集和接口状态。'),
+      'PLAYBACK_FORMAT' => ('播放接口数据异常', '请保留失败路径和 HTTP 状态。'),
+      'PLAYBACK_AUTH' => ('播放需要身份验证', '请通过站源支持的方式验证身份。'),
+      'PLAYBACK_ACCESS_DENIED' => ('播放访问被拒绝', '请检查当前分集的访问权限。'),
+      'PLAYBACK_DEVICE_REJECTED' => ('播放设备会话被拒绝', '请保留接口状态和业务码。'),
+      'PLAYBACK_VERIFICATION_REQUIRED' => ('播放要求额外验证', '请在站源支持的客户端完成验证。'),
+      'PLAYBACK_RATE_LIMITED' => ('播放接口限流', '请等待冷却后重试。'),
+      'PLAYBACK_BUSINESS' => ('播放接口业务错误', '请保留接口状态和业务码。'),
+      'PLAYBACK_ENDPOINT_UNAVAILABLE' => ('播放接口路径不可用', '请保留失败路径和 HTTP 状态。'),
+      'PLAYBACK_HTTP' => ('播放接口请求失败', '请保留失败路径和 HTTP 状态。'),
+      'PLAYBACK_NETWORK' => ('播放接口连接失败', '可对照其他网络并保留失败阶段。'),
+      'PLAYBACK_CONTENT_UNAVAILABLE' => ('当前分集不可用', '请检查分集状态与访问权限。'),
+      'PLAYBACK_TRACKS_UNSUPPORTED' => ('缺少可播放的媒体流', '请保留失败分集和接口状态。'),
+      'PLAYBACK_KEY_UNAVAILABLE' => ('缺少可用的播放密钥', '请保留失败分集和接口状态。'),
+      _ => null,
+    };
+    if (playback != null) {
+      return DiagnosticIssue(code, playback.$1, playback.$2);
+    }
     final message = '$error'.toLowerCase();
     if (error is TimeoutException ||
         code == 'TIMEOUT' ||

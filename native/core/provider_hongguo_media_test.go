@@ -15,7 +15,24 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/beilunyang/openhongguo/adapters/memstore"
+	openhongguo "github.com/beilunyang/openhongguo/sdk"
 )
+
+func useLocalHongguoSDK(t *testing.T, downloader *Downloader, origin string) {
+	t.Helper()
+	state := &downloader.hongguoClient().sdk
+	state.once.Do(func() {
+		state.client, state.err = openhongguo.NewClient(openhongguo.Options{
+			APIOrigin: origin, RegisterOrigin: origin, Transport: hongguoSDKTransport{downloader: downloader},
+			ProfileStore: memstore.New(),
+		})
+	})
+	if state.err != nil {
+		t.Fatal(state.err)
+	}
+}
 
 func hongguoWebMediaFixture(series, video string, limit int, addresses ...string) string {
 	page := map[string]any{
@@ -84,6 +101,12 @@ func TestHongguoSignedPlaybackHeadersQualitiesAndPlaylist(t *testing.T) {
 	modelRequests, fallbackRequests, mediaRequests, pageRequests := 0, 0, 0, 0
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
+		case "/service/2/device_register/":
+			response := hongguoSDKFixtureRegistration(request)
+			writer.Header().Set("Set-Cookie", response.Header.Get("Set-Cookie"))
+			_, _ = io.Copy(writer, response.Body)
+		case hongguoSDKPlaybackPath, hongguoSDKVideoTabPath, hongguoSDKSinglePath:
+			writer.WriteHeader(http.StatusNotFound)
 		case "/player/700001/800002":
 			pageRequests++
 			_, _ = io.WriteString(writer, hongguoWebMediaFixture("700001", "800002", 2, base+"/video/public/800002/360p.mp4"))
@@ -157,6 +180,7 @@ func TestHongguoSignedPlaybackHeadersQualitiesAndPlaylist(t *testing.T) {
 	d := engine.downloader
 	d.client, d.limiter, d.cfg.Retries, d.cfg.HongguoURL = server.Client(), newRequestLimiter(3, 0), 1, base
 	d.hongguoClient().baseURL = base
+	useLocalHongguoSDK(t, d, server.URL)
 	media, err := d.resolveHongguoMedia(context.Background(), Task{DramaID: "hongguo:700001", Chapter: Chapter{Source: sourceHongguo, VideoURL: "hongguo-cenc://800002"}, Index: 2})
 	if err != nil || media.URL != base+"/best.m3u8" || len(media.Variants) != 4 || media.Quality != 1080 || media.Duration != 8*time.Second || media.Playlist == "" || len(media.CENCKey) != 16 {
 		t.Fatalf("batch playback did not preserve media and variants: %+v, %v", media, err)
@@ -209,7 +233,7 @@ func TestHongguoBatchResponseRejectsForeignEpisodeAndInvalidModels(t *testing.T)
 			d := &Downloader{cfg: Config{Retries: 1}, client: server.Client(), limiter: newRequestLimiter(1, 0)}
 			d.hongguoClient().baseURL = server.URL
 			d.hongguoClient().deviceRegisterURL = server.URL + "/register"
-			if _, err := d.resolveHongguoAppMedia(context.Background(), "800001"); err == nil {
+			if _, err := d.resolveHongguoLegacyPlayback(context.Background(), "800001"); err == nil {
 				t.Fatal("invalid batch response was accepted")
 			}
 		})
@@ -223,7 +247,7 @@ func TestHongguoBatchAcceptsMediaIDAndObjectModel(t *testing.T) {
 	defer server.Close()
 	d := &Downloader{cfg: Config{Retries: 1}, client: server.Client(), limiter: newRequestLimiter(1, 0)}
 	d.hongguoClient().baseURL = server.URL
-	media, err := d.resolveHongguoAppMedia(context.Background(), "800001")
+	media, err := d.resolveHongguoLegacyPlayback(context.Background(), "800001")
 	if err != nil || media.URL != "https://media.example.test/episode.mp4" || media.Quality != 720 {
 		t.Fatalf("the underlying VOD file ID must not be treated as an episode ID: %+v, %v", media, err)
 	}
@@ -293,9 +317,15 @@ func TestHongguoSignedPlaybackDoesNotFallBackToPublicVideo(t *testing.T) {
 	requests, registrations := 0, 0
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
+		case "/service/2/device_register/":
+			response := hongguoSDKFixtureRegistration(request)
+			writer.Header().Set("Set-Cookie", response.Header.Get("Set-Cookie"))
+			_, _ = io.Copy(writer, response.Body)
+		case hongguoSDKPlaybackPath, hongguoSDKVideoTabPath, hongguoSDKSinglePath:
+			writer.WriteHeader(http.StatusNotFound)
 		case "/novel/player/multi_video_model/v1/":
 			requests++
-			_, _ = io.WriteString(writer, `{"data":{}}`)
+			_, _ = io.WriteString(writer, "")
 		case "/register":
 			registrations++
 			_, _ = io.WriteString(writer, `{"device_id_str":"8123456789012345678","install_id_str":"8234567890123456789"}`)
@@ -308,6 +338,7 @@ func TestHongguoSignedPlaybackDoesNotFallBackToPublicVideo(t *testing.T) {
 	d := &Downloader{cfg: Config{Retries: 1, HongguoURL: server.URL}, client: server.Client(), limiter: newRequestLimiter(1, 0)}
 	d.hongguoClient().baseURL = server.URL
 	d.hongguoClient().deviceRegisterURL = server.URL + "/register"
+	useLocalHongguoSDK(t, d, server.URL)
 	_, err := d.resolveHongguoMedia(context.Background(), Task{DramaID: "hongguo:700001", Chapter: Chapter{VideoURL: "hongguo-cenc://800001"}})
 	if err == nil || requests != 2 || registrations != 1 || !strings.Contains(err.Error(), "高清接口") {
 		t.Fatalf("failed signed playback must report its error after one session renewal: requests=%d, registrations=%d, error=%v", requests, registrations, err)

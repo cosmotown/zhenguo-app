@@ -30,6 +30,10 @@ func diagnosticFailureCode(err error, status int) string {
 	if errors.As(err, &authority) || errors.As(err, &certificate) || strings.Contains(message, "tls") || strings.Contains(message, "handshake") {
 		return "TLS"
 	}
+	var hongguo *hongguoPlaybackFailure
+	if errors.As(err, &hongguo) {
+		return hongguo.kind
+	}
 	if status > 0 && (status < 200 || status >= 300) {
 		return "HTTP_" + strconv.Itoa(status)
 	}

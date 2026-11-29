@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-var errHongguoPlaybackSession = errors.New("红果高清播放会话暂不可用")
+const hongguoLegacyBatchLabel = "旧版批量取流"
 
 func (d *Downloader) hongguoPlaybackModel(ctx context.Context, videoID string) (map[string]any, error) {
 	payload := map[string]any{
@@ -37,6 +37,7 @@ func (d *Downloader) hongguoPlaybackModel(ctx context.Context, videoID string) (
 	attempts := max(1, min(d.cfg.Retries, 3))
 	var lastErr error
 	var rejectedID string
+	renewed := false
 	for attempt := 0; attempt < attempts; attempt++ {
 		if attempt > 0 {
 			select {
@@ -85,24 +86,33 @@ func (d *Downloader) hongguoPlaybackModel(ctx context.Context, videoID string) (
 			signHongguoPlaybackRequest(prepared, body, deviceID, now, entropy)
 		})
 		if err != nil {
-			lastErr = err
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			var backoff *requestBackoff
-			if errors.As(err, &backoff) || ctx.Err() != nil {
+			if errors.As(err, &backoff) {
 				return nil, err
+			}
+			lastErr = &hongguoPlaybackFailure{kind: hongguoPlaybackNetwork, endpoint: hongguoLegacyBatchLabel, host: request.URL.Hostname(), cause: err}
+			continue
+		}
+		if response.StatusCode != http.StatusOK {
+			response.Body.Close()
+			failure := hongguoPlaybackHTTPFailure(response.StatusCode, hongguoLegacyBatchLabel)
+			failure.host = request.URL.Hostname()
+			lastErr = failure
+			if response.StatusCode >= 400 && response.StatusCode < 500 {
+				return nil, lastErr
 			}
 			continue
 		}
 		content, readErr := io.ReadAll(io.LimitReader(response.Body, providerMaxBodyBytes+1))
 		response.Body.Close()
 		if readErr != nil {
-			lastErr = readErr
-			continue
-		}
-		if response.StatusCode != http.StatusOK {
-			lastErr = fmt.Errorf("红果高清接口 HTTP %d", response.StatusCode)
-			if response.StatusCode >= 400 && response.StatusCode < 500 {
-				return nil, lastErr
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
 			}
+			lastErr = &hongguoPlaybackFailure{kind: hongguoPlaybackNetwork, endpoint: hongguoLegacyBatchLabel, host: request.URL.Hostname(), status: response.StatusCode, cause: readErr}
 			continue
 		}
 		model, err := parseHongguoPlaybackModel(content, videoID)
@@ -110,50 +120,77 @@ func (d *Downloader) hongguoPlaybackModel(ctx context.Context, videoID string) (
 			return model, nil
 		}
 		lastErr = err
-		if errors.Is(err, errHongguoPlaybackSession) {
-			rejectedID = deviceID
-			attempts = max(attempts, 2)
+		var failure *hongguoPlaybackFailure
+		if !errors.As(err, &failure) {
+			return nil, err
 		}
+		failure.host = request.URL.Hostname()
+		if renewed || (failure.kind != hongguoPlaybackEmpty && failure.kind != hongguoPlaybackDeviceRejected) {
+			return nil, err
+		}
+		renewed = true
+		rejectedID = deviceID
+		attempts = max(attempts, 2)
 	}
 	return nil, lastErr
 }
 
 func parseHongguoPlaybackModel(content []byte, videoID string) (map[string]any, error) {
+	failure := func(kind string) error {
+		return &hongguoPlaybackFailure{kind: kind, endpoint: hongguoLegacyBatchLabel, status: http.StatusOK}
+	}
 	if len(content) > providerMaxBodyBytes {
-		return nil, errors.New("红果高清接口响应过大")
+		return nil, failure(hongguoPlaybackFormat)
 	}
 	if len(bytes.TrimSpace(content)) == 0 {
-		return nil, fmt.Errorf("%w：未返回有效数据", errHongguoPlaybackSession)
+		return nil, failure(hongguoPlaybackEmpty)
 	}
-	var result map[string]any
-	decoder := json.NewDecoder(bytes.NewReader(content))
-	decoder.UseNumber()
-	if decoder.Decode(&result) != nil || result == nil {
-		return nil, fmt.Errorf("%w：响应格式异常", errHongguoPlaybackSession)
+	result := decodeHongguoPlaybackObject(content)
+	if result == nil {
+		return nil, failure(hongguoPlaybackFormat)
 	}
-	code := firstNonEmpty(mapString(result, "code", "Code", "status_code"), mapString(nestedMap(result, "BaseResp"), "StatusCode"))
-	if code != "" && code != "0" {
-		return nil, fmt.Errorf("红果高清接口暂不可用（%s）", truncate(code, 20))
+	if code := hongguoPlaybackBusinessCode(result); code != "" {
+		err := hongguoPlaybackBusinessFailure(code)
+		err.endpoint = hongguoLegacyBatchLabel
+		return nil, err
 	}
-	entry := nestedMap(result, "data", videoID)
+	data := nestedMap(result, "data")
+	if _, grouped := data["1004"]; grouped {
+		data = nestedMap(data, "1004")
+	}
+	entry := nestedMap(data, videoID)
+	for _, id := range []string{mapString(entry, "episode_id"), mapString(entry, "vid")} {
+		if id != "" && id != videoID {
+			return nil, failure(hongguoPlaybackModelMissing)
+		}
+	}
 	var model map[string]any
 	switch value := entry["video_model"].(type) {
+	case nil:
 	case map[string]any:
 		model = value
 	case string:
-		decoder := json.NewDecoder(strings.NewReader(value))
-		decoder.UseNumber()
-		if err := decoder.Decode(&model); err != nil {
-			return nil, errors.New("红果高清播放信息格式异常")
+		model = decodeHongguoPlaybackObject([]byte(value))
+		if model == nil {
+			return nil, failure(hongguoPlaybackFormat)
 		}
-	}
-	if len(model) == 0 {
-		return nil, fmt.Errorf("%w：未返回所请求分集的播放信息", errHongguoPlaybackSession)
+	default:
+		return nil, failure(hongguoPlaybackFormat)
 	}
 	if len(hongguoModelVariants(model)) == 0 && model["fallback_api"] == nil {
-		return nil, fmt.Errorf("%w：播放模型没有清晰度", errHongguoPlaybackSession)
+		return nil, failure(hongguoPlaybackModelMissing)
 	}
 	return model, nil
+}
+
+func decodeHongguoPlaybackObject(body []byte) map[string]any {
+	var object map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	if decoder.Decode(&object) != nil || decoder.Decode(new(any)) != io.EOF {
+		return nil
+	}
+	return object
 }
 
 func (d *Downloader) resolveHongguoFallbackMedia(ctx context.Context, model map[string]any) (providerMedia, error) {

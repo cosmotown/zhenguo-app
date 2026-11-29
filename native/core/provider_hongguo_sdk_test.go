@@ -1,6 +1,7 @@
 package core
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,25 @@ func hongguoSDKFixtureRegistration(request *http.Request) *http.Response {
 	response := sourceFixtureResponse(request, http.StatusOK, `{"device_id_str":"8123456789012345678","install_id_str":"8234567890123456789"}`)
 	response.Header.Add("Set-Cookie", "ttreq=synthetic-guest; Path=/; HttpOnly")
 	return response
+}
+
+func TestHongguoSDKPlaybackReportsEmptyResponses(t *testing.T) {
+	downloader := sourceFixtureDownloader(t, func(request *http.Request) (*http.Response, error) {
+		switch request.URL.Path {
+		case "/service/2/device_register/":
+			return hongguoSDKFixtureRegistration(request), nil
+		case hongguoSDKPlaybackPath, hongguoSDKVideoTabPath, hongguoSDKSinglePath:
+			return sourceFixtureResponse(request, http.StatusOK, ""), nil
+		default:
+			return nil, errors.New("unexpected request")
+		}
+	})
+	_, err := downloader.resolveHongguoSDKPlayback(context.Background(), "800001")
+	if err == nil || diagnosticFailureCode(err, http.StatusOK) != hongguoPlaybackEmpty ||
+		!strings.Contains(err.Error(), "[V5] HTTP 200") || !strings.Contains(err.Error(), "[video_tab] HTTP 200") ||
+		!strings.Contains(err.Error(), "[SDK 单集取流] HTTP 200") {
+		t.Fatalf("all empty playback responses should appear in the diagnosis: %v", err)
+	}
 }
 
 func TestHongguoSDKRegistersSignsAndPersistsBatchDetail(t *testing.T) {
@@ -168,15 +188,31 @@ func TestHongguoSDKEpisodesKeepHDPlaybackQualityAndDownload(t *testing.T) {
 					return hongguoSDKFixtureRegistration(request), nil
 				case "/novel/player/multi_video_detail/player/v1":
 					return sourceFixtureResponse(request, http.StatusOK, hongguoSDKFixtureDetail), nil
-				case "/novel/player/multi_video_model/v1/":
+				case hongguoSDKPlaybackPath:
+					reader, err := gzip.NewReader(request.Body)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer reader.Close()
 					var body map[string]any
-					_ = json.NewDecoder(request.Body).Decode(&body)
+					if err := json.NewDecoder(reader).Decode(&body); err != nil {
+						t.Fatal(err)
+					}
+					biz := nestedMap(body, "biz_param")
+					if request.Header.Get("Content-Encoding") != "gzip" ||
+						request.URL.Query().Get("version_code") != "74332" ||
+						biz["device_level"] != float64(1) || body["dr_scene"] != "player" ||
+						!strings.Contains(request.Header.Get("Cookie"), "ttreq=synthetic-guest") ||
+						request.Header.Get("X-Medusa") == "" {
+						t.Fatal("V5 request lost its protocol fields, signature or guest cookie")
+					}
 					ids := anyList(nestedMap(body, "mixed_video_id_map")["1004"])
 					if len(ids) != 1 || ids[0] != "800002" {
 						t.Fatal("playback did not use the SDK episode vid", body)
 					}
 					requestedIDs = append(requestedIDs, fmt.Sprint(ids[0]))
-					return sourceFixtureResponse(request, http.StatusOK, `{"data":{"800002":{"video_model":{"video_id":"vod-file-id","video_list":{"high":{"main_url":"https://media.example.test/high.mp4","vheight":1080,"codec_type":"h264"},"mid":{"main_url":"https://media.example.test/mid.mp4","vheight":720,"codec_type":"h264"}}}}}}`), nil
+					model := `{"video_id":"vod-file-id","video_list":{"high":{"main_url":"https://media.example.test/high.mp4","vheight":1080,"codec_type":"h264"},"mid":{"main_url":"https://media.example.test/mid.mp4","vheight":720,"codec_type":"h264"}}}`
+					return sourceFixtureResponse(request, http.StatusOK, fmt.Sprintf(`{"code":0,"data":{"1004":{"800002":{"video_model":%q}}}}`, model)), nil
 				case "/mid.mp4":
 					if request.Header.Get("User-Agent") != "com.phoenix.read/71332" {
 						t.Error("SDK chapter download lost the original media headers")
@@ -260,5 +296,132 @@ func TestHongguoOldChapterNeverGuessesAnotherEpisode(t *testing.T) {
 		if err == nil || calls != 0 {
 			t.Fatal("old chapter guessed an unavailable episode", episode, calls, err)
 		}
+	}
+}
+
+func TestHongguoSDKPlaybackClassifiesFailuresWithoutLegacyAttempts(t *testing.T) {
+	for _, sample := range []struct {
+		name, body, code string
+		status           int
+	}{
+		{"authorization", "", hongguoPlaybackAuth, 401},
+		{"access denied", "", hongguoPlaybackDenied, 403},
+		{"rate limit", "", hongguoPlaybackRate, 429},
+		{"login business code", `{"code":101108,"message":"secret fixture"}`, hongguoPlaybackAuth, 200},
+		{"permission business code", `{"code":0,"BaseResp":{"StatusCode":101141}}`, hongguoPlaybackDenied, 200},
+		{"verification", `{"code":111}`, hongguoPlaybackVerify, 200},
+		{"unknown business code", `{"code":"987654","message":"secret fixture"}`, hongguoPlaybackBusiness, 200},
+		{"invalid JSON", "<html>secret fixture</html>", hongguoPlaybackFormat, 200},
+		{"malformed JSON model", `{"data":{"800001":{"video_model":"{invalid"}}}`, hongguoPlaybackFormat, 200},
+		{"missing model", `{"code":0,"data":{}}`, hongguoPlaybackModelMissing, 200},
+		{"foreign episode", `{"data":{"vid":"800002","video_model":{"video_list":{"hi":{"main_url":"https://media.example.test/a.mp4"}}}}}`, hongguoPlaybackModelMissing, 200},
+	} {
+		t.Run(sample.name, func(t *testing.T) {
+			playbackCalls := 0
+			downloader := sourceFixtureDownloader(t, func(request *http.Request) (*http.Response, error) {
+				switch request.URL.Path {
+				case "/service/2/device_register/":
+					return hongguoSDKFixtureRegistration(request), nil
+				case hongguoSDKPlaybackPath:
+					playbackCalls++
+					return sourceFixtureResponse(request, sample.status, sample.body), nil
+				default:
+					t.Fatal("unexpected fallback", request.URL.Path)
+					return nil, errors.New("unexpected fallback")
+				}
+			})
+			_, err := downloader.resolveHongguoAppMedia(context.Background(), "800001")
+			var failure *hongguoPlaybackFailure
+			if !errors.As(err, &failure) || failure.status != sample.status ||
+				diagnosticFailureCode(err, sample.status) != sample.code || playbackCalls != 1 || strings.Contains(err.Error(), "secret fixture") {
+				t.Fatalf("wrong diagnostic or retry count: %v, %d", err, playbackCalls)
+			}
+		})
+	}
+}
+
+func TestHongguoSDKPlaybackEmptyResponseUsesSignedSingleEpisodeFallback(t *testing.T) {
+	var paths []string
+	downloader := sourceFixtureDownloader(t, func(request *http.Request) (*http.Response, error) {
+		switch request.URL.Path {
+		case "/service/2/device_register/":
+			return hongguoSDKFixtureRegistration(request), nil
+		case hongguoSDKPlaybackPath:
+			paths = append(paths, request.URL.Path)
+			return sourceFixtureResponse(request, http.StatusOK, " \r\n"), nil
+		case hongguoSDKVideoTabPath:
+			paths = append(paths, request.URL.Path)
+			return sourceFixtureResponse(request, http.StatusOK, ""), nil
+		case hongguoSDKSinglePath:
+			paths = append(paths, request.URL.Path)
+			payload, _ := io.ReadAll(request.Body)
+			if !strings.Contains(string(payload), "800001") || request.Header.Get("X-Argus") == "" || request.Header.Get("X-Medusa") == "" {
+				t.Fatal("single-episode fallback lost its requested episode or signature")
+			}
+			return sourceFixtureResponse(request, http.StatusOK, `{"data":{"video_model":{"video_id":"vod-id","video_list":{"high":{"main_url":"https://media.example.test/high.mp4","definition":"1080p"}}}}}`), nil
+		default:
+			t.Fatal("unexpected fallback", request.URL.Path)
+			return nil, errors.New("unexpected fallback")
+		}
+	})
+	media, err := downloader.resolveHongguoAppMedia(context.Background(), "800001")
+	if err != nil || media.Quality != 1080 || !reflect.DeepEqual(paths, []string{hongguoSDKPlaybackPath, hongguoSDKPlaybackPath, hongguoSDKVideoTabPath, hongguoSDKSinglePath}) {
+		t.Fatalf("unexpected playback result or fallback order: %v, %d, %v", err, media.Quality, paths)
+	}
+}
+
+func TestHongguoSDKPlaybackVideoTabPreservesEpisodeValidation(t *testing.T) {
+	for _, sample := range []struct {
+		vid, code string
+	}{
+		{"800001", ""},
+		{"800002", hongguoPlaybackModelMissing},
+	} {
+		t.Run(sample.vid, func(t *testing.T) {
+			downloader := sourceFixtureDownloader(t, func(request *http.Request) (*http.Response, error) {
+				switch request.URL.Path {
+				case "/service/2/device_register/":
+					return hongguoSDKFixtureRegistration(request), nil
+				case hongguoSDKPlaybackPath:
+					return sourceFixtureResponse(request, http.StatusNotFound, ""), nil
+				case hongguoSDKVideoTabPath:
+					if request.Method != http.MethodGet || request.URL.Query().Get("video_id") != "800001" {
+						t.Fatal("video_tab did not request the selected episode")
+					}
+					return sourceFixtureResponse(request, http.StatusOK, fmt.Sprintf(`{"data":{"video_model_data":{"800001":{"vid":%q,"video_model":{"video_list":{"high":{"main_url":"https://media.example.test/high.mp4","definition":"1080p"}}}}}}}`, sample.vid)), nil
+				default:
+					t.Fatal("unexpected fallback", request.URL.Path)
+					return nil, errors.New("unexpected fallback")
+				}
+			})
+			media, err := downloader.resolveHongguoAppMedia(context.Background(), "800001")
+			if sample.code == "" {
+				if err != nil || media.Quality != 1080 {
+					t.Fatalf("video_tab model was not accepted: %v, %d", err, media.Quality)
+				}
+			} else if err == nil || diagnosticFailureCode(err, http.StatusOK) != sample.code {
+				t.Fatalf("video_tab model for another episode was not rejected: %v", err)
+			}
+		})
+	}
+}
+
+func TestHongguoSDKPlaybackKeepsCENCAndSkipsUnsupportedStreams(t *testing.T) {
+	const fixture = `{"data":{"1004":{"800001":{"video_model":{"video_list":{"high":{"main_url":"https://media.example.test/stream.m3u8?token=a%2Fb","backup_url":"https://backup.example.test/stream.m3u8","definition":"1080p","codec_type":"h264","encrypt_info":{"encrypt":true,"encryption_method":"cenc-aes-ctr","spade_a":"m78T+Vu+EvdZvhL1X7kR90G6DvVfpSbcXaUm3luiJdyloGNsfXFwd2A="}},"unsupported":{"main_url":"https://media.example.test/video.mp4","definition":"2160p","codec_type":"bytevc2","encrypt":true}}}}}}}`
+	downloader := sourceFixtureDownloader(t, func(request *http.Request) (*http.Response, error) {
+		switch request.URL.Path {
+		case "/service/2/device_register/":
+			return hongguoSDKFixtureRegistration(request), nil
+		case hongguoSDKPlaybackPath:
+			return sourceFixtureResponse(request, http.StatusOK, fixture), nil
+		default:
+			t.Fatal("unexpected fallback", request.URL.Path)
+			return nil, errors.New("unexpected fallback")
+		}
+	})
+	media, err := downloader.resolveHongguoAppMedia(context.Background(), "800001")
+	if err != nil || media.Quality != 1080 || len(media.CENCKey) != 16 || len(media.Variants) != 2 ||
+		media.URL != "https://media.example.test/stream.m3u8?token=a%2Fb" || !media.isHLS() {
+		t.Fatalf("invalid protected playback mapping: %v, %d, %d", err, media.Quality, len(media.Variants))
 	}
 }

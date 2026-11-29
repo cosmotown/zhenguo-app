@@ -1,6 +1,51 @@
 # 红果鉴 / 真果鉴
 
-Flutter 多端独立短剧应用，原名“短剧库 APP”。站源请求、解析、下载和播放均在设备上完成。当前开发版本：**0.2.187+2200**。以用户提供的 **0.2.186+2199** 完整源码为本轮基线，补齐红果 SDK 依赖和自动化回归，修正详情请求取消原因丢失。**本轮为待验收测试包，尚非稳定版本；真实高清取流抽样仍失败，扩大 Flutter 回归存在既有失败。**
+Flutter 多端独立短剧应用，原名“短剧库 APP”。站源请求、解析、下载和播放均在设备上完成。当前开发版本为 **0.2.190+2203**，红果高清取流已通过原生核心复测，Android 播放待真机验收。
+
+### 红果高清取流修复（0.2.190）
+
+Go Module 固定在 Apache-2.0 的 [openhongguo 修复分支 `df01210`](https://github.com/Sxuan-Coder/openhongguo/commit/df01210aed72d8a803e0eef541bfc8cb131de716)。该分支基于 v0.4.1，增加 `video_tab` 兼容路径，并修复单集播放请求。应用保留既有分集 ID、清晰度选择、播放、下载和其他站源实现。取流诊断识别 `video_tab` 响应和对应的失败阶段。
+
+使用空白临时目录，从真果鉴的真实原生入口访问《一纸和离书，侯门不复故人归》，详情返回 81 集，第 1 集与官方分享链接的 `vid` 一致。播放计划返回 360p、480p、540p、720p、1080p，实测选择 1080p 和手动选择 720p 均获得对应计划。Android 端的实际起播、解码、切换画质与下载仍待设备验收。
+
+Go Module 校验、`go vet`、默认及全站源 Go 回归和 18 项 Flutter 播放专项测试均通过。Flutter 下载页和站源页的 6 项失败在 0.2.189 源码快照上逐项复现。全站源 ARM64 测试 APK 已构建并校验版本、ABI、Go 依赖和签名，使用与上一版相同的本机测试签名。
+
+### 红果官方 APK 取流对照（2026-11-29）
+
+用户确认手机上的红果 App 可以播放。对所提供的 `com.phoenix.read` 7.4.7.32 APK 静态核查，批量取流的调用点会按配置选择场景式 `POST /novel/player/multi_video_model/:dr_scene/v1/` 或旧版批量路径。场景式请求包含 `mixed_video_id_map`、`biz_param`、`dr_scene`，批量响应条目包含字符串 `video_model`。SDK v0.4.1 已请求同一场景式接口的 `player` 路径，URL 末尾没有 `/`。APK 里的静态调用点无法确认该手机实际播放时采用的配置和路由。
+
+SDK 匿名实测从当前目录选取一部剧并读取 69 集。对同一集、同一会话，分别请求带和不带尾斜杠的 `player/v1`，两组批量请求及单集兼容请求均为 HTTP 200、0 字节。此次失败发生在响应体检查，尚无数据进入播放模型解析。空正文无法进一步判定服务端为何返回空响应。
+
+APK 亦声明 `GET /reading/bookapi/video_tab/multi_video_model/v:version/`。以真果鉴现有 SDK 的匿名会话及 7.4.3.32 请求版本实测 `/v1/`，仍返回 HTTP 200、0 字节。[hongguoTV 的 7.4.5.32 实测](https://github.com/N3urda/hongguoTV/blob/71ed50a5/kotlin-tv/SIGNING_V5.md) 使用了不同的请求版本，不能由本次结果推断它在当前设备上的表现。这次只更新核查记录，版本仍为 0.2.189，红果高清播放仍待恢复和设备验收。
+
+荣耀 Magic8 Pro 同集对照中，用户确认官方红果 7.4.7.32 能播放《一纸和离书，侯门不复故人归》第 1 集。真果鉴 0.2.189 列出 81 集，第 1 集的 V5、SDK 单集和旧版批量取流均返回 HTTP 200 空响应。用官方分享链接里的 `video_id` 独立查询批量详情，确认同名剧共 81 集，分享的 `vid` 等于详情返回并由 Go 播放链使用的第 1 集 ID。用这个 ID 对照 SDK、`preload/v1` 与 `video_tab`，在当前匿名会话和可用签名实现下均未取到响应正文。两款 App 的可读进程日志没有提供官方 App 实际播放时的取流路径。
+
+### 红果桌面端发行包对照（2026-11-29）
+
+[Windows 1.0.153 发布说明](https://github.com/waligoraamodio288-rgb/hongguo-desktop-releases/releases/tag/v1.0.153)记录 720p 切集与进度跳转提速。[Mac 1.0.143 发布说明](https://github.com/waligoraamodio288-rgb/hongguo-desktop-releases/releases/tag/mac-v1.0.143)单独记录了 HTTP 200 空正文的取流修复，使用其本机 V5 签名运行环境，在空白配置下对《穿越八零，我把娘俩宠成宝》第 6 集取得 5 条轨道。真果鉴用现有 Go SDK 在该发行说明所列第 6 集及用户对照的第 1 集复测，两个分集都返回 HTTP 200、0 字节。
+
+对 [TV 0.5.20 ARM64 发行包](https://github.com/waligoraamodio288-rgb/hongguo-desktop-releases/releases/tag/tv-v0.5.20)完成摘要和 APK 签名校验。静态检查显示其 V5 客户端同样使用 `api5-normal-sinfonlineb.fqnovel.com` 上的 `/novel/player/multi_video_model/player/v1`。发行仓库公开了说明及构建产物，发布说明所链接的客户端仓库无法公开访问。
+
+### hongguoTV 0.16.23 同集取流对照（2026-11-29）
+
+在临时目录构建 [hongguoTV 0.16.23](https://github.com/N3urda/hongguoTV/releases/tag/kotlin-v0.16.23)，调用 Android 播放器实际使用的 `streamLadderWithCompatibility`。对《一纸和离书，侯门不复故人归》第 1 集，`reading.snssdk.com` 的 `/novel/player/multi_video_model/preload/v1` 返回五档播放轨道（360p、480p、540p、720p、1080p）。仓库自带的 `--ladder` 命令走旧入口，在本次验证中收到空正文。
+
+在一次同集对照中保留匿名会话、主机、路径和 gzip 请求体，以现有 openhongguo v0.4.1 的 Go 实现生成播放签名和对应的请求时间参数，收到 HTTP 200、空正文。用 hongguoTV 自身的请求生成方式随后取得同样五档。由此定位到两套 V5 请求生成方式的兼容性差异，服务端具体核验项仍未知。测试只读取轨道元数据，未下载视频或验收解码。真果鉴取流实现仍为 0.2.189，未引入外部签名实现或生成新 APK。
+
+### 红果真机诊断补充（0.2.189）
+
+2026-11-29 的 0.2.188 真机报告显示三类目录正常、同剧分集 40 集，播放地址阶段收到 HTTP 200 空正文。真人剧和 AI 剧扫描达到任务时限并保存进度，漫剧已结束本轮。目录任务与取流检测分别执行。
+
+Flutter 现在在报告、错误分类和二维码中保留 Go 已返回的取流错误码，空正文显示为 `PLAYBACK_EMPTY`。SDK 单集路径失败时附上此前观察到的 V5 空响应。同一分集对照 SDK 默认主机和 `reading.snssdk.com`，两个主机的 V5 及 SDK 单集都返回 HTTP 200、0 字节。这里只确认取流结果，未证明上游为何返回空正文。 Go 1.24.1 的 vet 和全量回归通过，Flutter 诊断和站源界面共 18 项测试通过。
+
+### 红果高清播放兼容与诊断（0.2.188）
+
+真机可读取三类目录和完整 40 集，失败发生在播放地址解析。上游 [zhenguo-app 0.2.185 的详情实现](https://github.com/youniube/zhenguo-app/blob/2cfc493/native/core/provider_hongguo_detail.go) 与 openhongguo 的批量详情均以 `vid` 作为分集标识。0.2.186/187 只把详情优先切到 SDK，新版本的分集仍以数字 `vid` 进入原有播放链。原版 [`parseHongguoPlaybackModel`](https://github.com/cosmotown/zhenguo-app/blob/69567e3/native/core/provider_hongguo_multi_media.go#L121-L154) 将空响应、部分格式异常及缺失模型合并为“红果高清播放会话暂不可用”。
+
+0.2.188 优先调用 openhongguo v0.4.1 的 `ResolvePlayback`，使用其 V5 请求和单集兼容路径，支持分组播放模型及对象／字符串两种模型形式。仅在空响应或路径不可用时再尝试原项目的高清批量路径。报告区分空正文、缺模型、格式错误、业务错误、HTTP 401、HTTP 403、设备被拒、额外验证和限流，记录 HTTP 状态、必要的业务码和路径类别。显式身份验证或访问拒绝会直接报告。返回的合法码流继续进入原有选档、播放和下载处理。
+
+[hongguoTV 0.16.22 的协议记录](https://github.com/N3urda/hongguoTV/blob/71ed50a5/kotlin-tv/SIGNING_V5.md) 描述了比 SDK v0.4.1 更新的 7.4.5.32 播放请求和维护者的设备实测。本项目的真实接口复测取得 40 集，SDK V5 和单集兼容请求及旧批量取流仍返回 HTTP 200 空正文。此轮测试包用于验证新的播放逻辑和诊断，红果真实高清播放尚未恢复。 Go 1.24.1 的 vet、默认及全站源版全量测试、构建脚本检查和本地真果鉴 ARM64 APK 构建通过。APK 通过版本、ABI、原生核心匹配、签名及 SHA-256 检查，使用本机测试签名。
+
 
 ### 本轮基线核查与验证（0.2.187，待设备验收）
 

@@ -46,7 +46,7 @@ func (manager *nativeDownloads) transferMedia(ctx context.Context, job nativeDow
 	if providerMediaDASHURL(media.URL) {
 		return nativeDownloadResult{}, errors.New("DASH 线路暂不支持离线下载，请切换 M3U8 或 MP4 线路")
 	}
-	hls := media.Playlist != "" || providerMediaHLSURL(media.URL)
+	hls := media.isHLS()
 	entry := "media.mp4"
 	if hls {
 		bundle, err = manager.downloadBundle(ctx, media, job.Quality)

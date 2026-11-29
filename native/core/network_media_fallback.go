@@ -157,8 +157,7 @@ func (d *Downloader) fetchMediaPlaylistForMedia(ctx context.Context, media provi
 	}
 	failures := []error{err}
 	for _, fallback := range mediaFallbackVariants(media) {
-		address, parseErr := url.Parse(fallback.URL)
-		if parseErr != nil || !strings.HasSuffix(strings.ToLower(address.Path), ".m3u8") {
+		if !fallback.isHLS() {
 			continue
 		}
 		selected, err = fetch(fallback)

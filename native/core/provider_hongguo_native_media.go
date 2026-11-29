@@ -19,6 +19,25 @@ func (downloader *Downloader) resolveHongguoAppMedia(ctx context.Context, videoI
 	if !hongguoNumericID.MatchString(videoID) {
 		return providerMedia{}, errors.New("红果视频 ID 无效")
 	}
+	media, sdkErr := downloader.resolveHongguoSDKPlayback(ctx, videoID)
+	if sdkErr == nil {
+		return media, nil
+	}
+	var failure *hongguoPlaybackFailure
+	if !errors.As(sdkErr, &failure) || !failure.allowsLegacyFallback() {
+		return providerMedia{}, sdkErr
+	}
+	media, err := downloader.resolveHongguoLegacyPlayback(ctx, videoID)
+	if ctx.Err() != nil {
+		return providerMedia{}, ctx.Err()
+	}
+	if err != nil {
+		return providerMedia{}, hongguoPlaybackRouteError(sdkErr, publicError(err))
+	}
+	return media, nil
+}
+
+func (downloader *Downloader) resolveHongguoLegacyPlayback(ctx context.Context, videoID string) (providerMedia, error) {
 	model, err := downloader.hongguoPlaybackModel(ctx, videoID)
 	if err != nil {
 		return providerMedia{}, err

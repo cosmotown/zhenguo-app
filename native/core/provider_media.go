@@ -12,6 +12,7 @@ import (
 
 type providerMedia struct {
 	credentials *providerMediaCredentials
+	hls         bool
 	URL         string
 	Referer     string
 	RouteName   string
@@ -23,6 +24,10 @@ type providerMedia struct {
 	CENCKey     []byte
 	Quality     int
 	Variants    []providerMedia
+}
+
+func (media providerMedia) isHLS() bool {
+	return media.hls || media.Playlist != "" || providerMediaHLSURL(media.URL)
 }
 
 func providerMediaHLSURL(raw string) bool {

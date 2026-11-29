@@ -62,17 +62,36 @@ func (transport hongguoSDKTransport) Do(ctx context.Context, request *openhonggu
 	for name, value := range request.Headers {
 		httpRequest.Header.Set(name, value)
 	}
+	trace, _ := ctx.Value(hongguoSDKPlaybackTraceKey{}).(*hongguoSDKPlaybackTrace)
+	if trace != nil {
+		trace.begin(httpRequest.URL)
+	}
 	response, err := transport.downloader.doCatalogRequestWithTimeout(httpRequest, 25*time.Second)
 	if err != nil {
+		if trace != nil {
+			trace.network = err
+		}
 		return nil, err
 	}
 	defer response.Body.Close()
+	if trace != nil {
+		trace.status = response.StatusCode
+	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, hongguoSDKMaxResponseBytes+1))
 	if err != nil {
+		if trace != nil {
+			trace.network = err
+		}
 		return nil, err
 	}
 	if len(body) > hongguoSDKMaxResponseBytes {
+		if trace != nil {
+			trace.failure = trace.result(hongguoPlaybackFormat)
+		}
 		return nil, fmt.Errorf("红果 SDK 响应超过 %d 字节", hongguoSDKMaxResponseBytes)
+	}
+	if trace != nil {
+		trace.inspect(body, response.Header.Get("Content-Encoding"))
 	}
 	headers := make(map[string]string, len(response.Header))
 	for name, values := range response.Header {

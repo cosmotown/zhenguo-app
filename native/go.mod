@@ -2,6 +2,8 @@ module duanjuapp/native
 
 go 1.24.1
 
+replace github.com/beilunyang/openhongguo => github.com/Sxuan-Coder/openhongguo v0.3.1-0.20261125160246-df01210aed72
+
 require (
 	github.com/beilunyang/openhongguo v0.4.1
 	github.com/bluenviron/mediacommon/v2 v2.4.3

@@ -29,7 +29,7 @@ func TestHongguoPlaybackRenewsEmptySessionAndReusesRegisteredDevice(t *testing.T
 			_, _ = io.WriteString(writer, `{"device_id_str":"8123456789012345678","install_id_str":"8234567890123456789"}`)
 		case "/novel/player/multi_video_model/v1/":
 			if models.Add(1) == 1 {
-				_, _ = io.WriteString(writer, `{"data":{}}`)
+				_, _ = io.WriteString(writer, "")
 				return
 			}
 			if request.URL.Query().Get("device_id") != "8123456789012345678" || request.URL.Query().Get("iid") != "8234567890123456789" {
@@ -58,7 +58,7 @@ func TestHongguoPlaybackRenewsEmptySessionAndReusesRegisteredDevice(t *testing.T
 	d.hongguoClient().baseURL = server.URL
 	d.hongguoClient().deviceRegisterURL = server.URL + "/register"
 	for _, videoID := range []string{"800001", "800002"} {
-		media, err := d.resolveHongguoAppMedia(context.Background(), videoID)
+		media, err := d.resolveHongguoLegacyPlayback(context.Background(), videoID)
 		if err != nil || media.Quality != 720 {
 			t.Fatalf("playback did not recover an empty model: %+v, %v", media, err)
 		}
